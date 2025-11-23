@@ -11,6 +11,40 @@ const BMW_COLORS = {
   background: '#0B0B0D'
 };
 
+enum QualityLevel {
+  LOW = 'low',
+  MEDIUM = 'medium',
+  HIGH = 'high'
+}
+
+interface QualitySettings {
+  particlesPerSmoke: number;
+  smokeEmissionChance: number;
+  pixelRatio: number;
+  shadowsEnabled: boolean;
+}
+
+const QUALITY_PRESETS: Record<QualityLevel, QualitySettings> = {
+  [QualityLevel.HIGH]: {
+    particlesPerSmoke: 30,
+    smokeEmissionChance: 0.4,
+    pixelRatio: 2,
+    shadowsEnabled: true
+  },
+  [QualityLevel.MEDIUM]: {
+    particlesPerSmoke: 20,
+    smokeEmissionChance: 0.25,
+    pixelRatio: 1.5,
+    shadowsEnabled: false
+  },
+  [QualityLevel.LOW]: {
+    particlesPerSmoke: 10,
+    smokeEmissionChance: 0.15,
+    pixelRatio: 1,
+    shadowsEnabled: false
+  }
+};
+
 interface PreloaderProps {
   onComplete?: () => void;
 }
@@ -44,6 +78,12 @@ export default function Preloader({ onComplete }: PreloaderProps) {
     let loadingComplete = false;
     let currentCameraView = 0;
     
+    let currentQuality = QualityLevel.HIGH;
+    let qualitySettings = QUALITY_PRESETS[currentQuality];
+    let frameCount = 0;
+    let lastFPSCheck = performance.now();
+    let currentFPS = 60;
+    
     const cameraViews = [
       { position: [0, 8, 12], lookAt: [0, 0, 0], name: 'Default' },
       { position: [0, 15, 0], lookAt: [0, 0, 0], name: 'Top-Down' },
@@ -66,7 +106,7 @@ export default function Preloader({ onComplete }: PreloaderProps) {
 
       renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setSize(window.innerWidth, window.innerHeight);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, qualitySettings.pixelRatio));
       containerRef.current?.appendChild(renderer.domElement);
 
       const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
@@ -163,7 +203,7 @@ export default function Preloader({ onComplete }: PreloaderProps) {
     };
 
     const createSmokeParticle = (position: THREE.Vector3) => {
-      const particleCount = 30;
+      const particleCount = qualitySettings.particlesPerSmoke;
       const geometry = new THREE.BufferGeometry();
       const positions = new Float32Array(particleCount * 3);
       const sizes = new Float32Array(particleCount);
@@ -360,7 +400,7 @@ export default function Preloader({ onComplete }: PreloaderProps) {
         carPointLight.position.set(x, 1, z);
       }
 
-      if (Math.random() > 0.7) {
+      if (Math.random() < qualitySettings.smokeEmissionChance) {
         const smokeOffset = new THREE.Vector3(
           Math.cos(carAngle + Math.PI) * 0.8,
           0,
@@ -398,6 +438,33 @@ export default function Preloader({ onComplete }: PreloaderProps) {
       }
     };
 
+    const adjustQuality = (newQuality: QualityLevel) => {
+      if (newQuality === currentQuality) return;
+      
+      console.log(`Adjusting quality from ${currentQuality} to ${newQuality}`);
+      currentQuality = newQuality;
+      qualitySettings = QUALITY_PRESETS[currentQuality];
+      
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, qualitySettings.pixelRatio));
+    };
+
+    const monitorPerformance = () => {
+      frameCount++;
+      const now = performance.now();
+      
+      if (now - lastFPSCheck >= 2000) {
+        currentFPS = (frameCount / (now - lastFPSCheck)) * 1000;
+        frameCount = 0;
+        lastFPSCheck = now;
+        
+        if (currentFPS < 30 && currentQuality !== QualityLevel.LOW) {
+          adjustQuality(currentQuality === QualityLevel.HIGH ? QualityLevel.MEDIUM : QualityLevel.LOW);
+        } else if (currentFPS < 45 && currentQuality === QualityLevel.HIGH) {
+          adjustQuality(QualityLevel.MEDIUM);
+        }
+      }
+    };
+
     const clock = new THREE.Clock();
     const animate = () => {
       animationFrameId = requestAnimationFrame(animate);
@@ -405,6 +472,7 @@ export default function Preloader({ onComplete }: PreloaderProps) {
       const delta = clock.getDelta();
       animateCar(delta);
       updateSmoke(delta);
+      monitorPerformance();
       
       renderer.render(scene, camera);
     };
