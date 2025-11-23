@@ -28,16 +28,28 @@ export default function Preloader({ onComplete }: PreloaderProps) {
     let camera: THREE.PerspectiveCamera;
     let renderer: THREE.WebGLRenderer;
     let car: THREE.Group | null = null;
+    let carWheels: THREE.Object3D[] = [];
     let smokeParticles: THREE.Points[] = [];
     let progressStrokes: THREE.Mesh[] = [];
+    let carSpotlight: THREE.SpotLight | null = null;
+    let carPointLight: THREE.PointLight | null = null;
     const timeoutIds: number[] = [];
     
     const CIRCLE_RADIUS = 5;
     const NUM_STROKES = 36;
     const ROTATION_SPEED = 0.4;
     let carAngle = 0;
+    let wheelRotation = 0;
     let progress = 0;
     let loadingComplete = false;
+    let currentCameraView = 0;
+    
+    const cameraViews = [
+      { position: [0, 8, 12], lookAt: [0, 0, 0], name: 'Default' },
+      { position: [0, 15, 0], lookAt: [0, 0, 0], name: 'Top-Down' },
+      { position: [8, 3, 8], lookAt: [0, 0, 0], name: 'Side Angle' },
+      { position: [0, 2, 10], lookAt: [0, 0, 0], name: 'Close-Up' }
+    ];
 
     const initScene = () => {
       scene = new THREE.Scene();
@@ -57,16 +69,52 @@ export default function Preloader({ onComplete }: PreloaderProps) {
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       containerRef.current?.appendChild(renderer.domElement);
 
-      const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+      const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
       scene.add(ambientLight);
 
-      const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      const directionalLight = new THREE.DirectionalLight(0xffffff, 0.6);
       directionalLight.position.set(5, 10, 5);
       scene.add(directionalLight);
 
-      const rimLight = new THREE.DirectionalLight(BMW_COLORS.blue, 0.5);
+      const rimLight = new THREE.DirectionalLight(BMW_COLORS.blue, 0.3);
       rimLight.position.set(-5, 3, -5);
       scene.add(rimLight);
+
+      carSpotlight = new THREE.SpotLight(BMW_COLORS.blue, 1.5);
+      carSpotlight.angle = Math.PI / 6;
+      carSpotlight.penumbra = 0.3;
+      carSpotlight.decay = 2;
+      carSpotlight.distance = 20;
+      carSpotlight.position.set(0, 5, 0);
+      carSpotlight.target.position.set(0, 0, 0);
+      scene.add(carSpotlight);
+      scene.add(carSpotlight.target);
+
+      carPointLight = new THREE.PointLight(BMW_COLORS.red, 0.8, 10);
+      carPointLight.position.set(0, 1, 0);
+      scene.add(carPointLight);
+    };
+
+    const switchCameraView = () => {
+      currentCameraView = (currentCameraView + 1) % cameraViews.length;
+      const view = cameraViews[currentCameraView];
+      
+      gsap.to(camera.position, {
+        x: view.position[0],
+        y: view.position[1],
+        z: view.position[2],
+        duration: 1.5,
+        ease: 'power2.inOut',
+        onUpdate: () => {
+          camera.lookAt(view.lookAt[0], view.lookAt[1], view.lookAt[2]);
+        }
+      });
+    };
+
+    const handleKeyPress = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === 'c') {
+        switchCameraView();
+      }
     };
 
     const loadCarModel = () => {
@@ -85,6 +133,14 @@ export default function Preloader({ onComplete }: PreloaderProps) {
                 emissive: BMW_COLORS.blue,
                 emissiveIntensity: 0.2
               });
+              
+              if (child.name && (
+                child.name.toLowerCase().includes('wheel') ||
+                child.name.toLowerCase().includes('tire') ||
+                child.name.toLowerCase().includes('rim')
+              )) {
+                carWheels.push(child);
+              }
             }
           });
 
@@ -107,45 +163,56 @@ export default function Preloader({ onComplete }: PreloaderProps) {
     };
 
     const createSmokeParticle = (position: THREE.Vector3) => {
-      const particleCount = 20;
+      const particleCount = 30;
       const geometry = new THREE.BufferGeometry();
       const positions = new Float32Array(particleCount * 3);
       const sizes = new Float32Array(particleCount);
+      const velocities = new Float32Array(particleCount * 3);
 
       for (let i = 0; i < particleCount; i++) {
-        positions[i * 3] = position.x + (Math.random() - 0.5) * 0.5;
-        positions[i * 3 + 1] = position.y + Math.random() * 0.3;
-        positions[i * 3 + 2] = position.z + (Math.random() - 0.5) * 0.5;
-        sizes[i] = Math.random() * 0.3 + 0.1;
+        const spread = 0.3;
+        positions[i * 3] = position.x + (Math.random() - 0.5) * spread;
+        positions[i * 3 + 1] = position.y + Math.random() * 0.2;
+        positions[i * 3 + 2] = position.z + (Math.random() - 0.5) * spread;
+        
+        sizes[i] = Math.random() * 0.2 + 0.1;
+        
+        velocities[i * 3] = (Math.random() - 0.5) * 0.6;
+        velocities[i * 3 + 1] = Math.random() * 0.8 + 0.3;
+        velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.6;
       }
 
       geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
 
       const material = new THREE.PointsMaterial({
-        color: 0xaaaaaa,
-        size: 0.3,
+        color: 0xcccccc,
+        size: 0.4,
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.5,
         blending: THREE.AdditiveBlending,
-        depthWrite: false
+        depthWrite: false,
+        sizeAttenuation: true
       });
 
       const smoke = new THREE.Points(geometry, material);
-      smoke.userData.lifetime = 1.0;
-      smoke.userData.velocity = new THREE.Vector3(
-        (Math.random() - 0.5) * 0.5,
-        Math.random() * 0.5,
-        (Math.random() - 0.5) * 0.5
-      );
+      smoke.userData.lifetime = 1.5;
+      smoke.userData.maxLifetime = 1.5;
+      smoke.userData.velocities = velocities;
+      smoke.userData.initialSizes = new Float32Array(sizes);
+      smoke.userData.turbulence = Math.random() * Math.PI * 2;
       
       scene.add(smoke);
       smokeParticles.push(smoke);
     };
 
     const updateSmoke = (delta: number) => {
+      const time = clock.getElapsedTime();
+      
       for (let i = smokeParticles.length - 1; i >= 0; i--) {
         const smoke = smokeParticles[i];
+        if (!smoke || !smoke.userData) continue;
+        
         smoke.userData.lifetime -= delta;
 
         if (smoke.userData.lifetime <= 0) {
@@ -154,14 +221,36 @@ export default function Preloader({ onComplete }: PreloaderProps) {
           (smoke.material as THREE.Material).dispose();
           smokeParticles.splice(i, 1);
         } else {
-          const positions = smoke.geometry.attributes.position.array as Float32Array;
-          for (let j = 0; j < positions.length; j += 3) {
-            positions[j] += smoke.userData.velocity.x * delta;
-            positions[j + 1] += smoke.userData.velocity.y * delta;
-            positions[j + 2] += smoke.userData.velocity.z * delta;
+          if (!smoke.geometry.attributes.position || !smoke.userData.velocities || !smoke.userData.initialSizes) {
+            continue;
           }
+          
+          const positions = smoke.geometry.attributes.position.array as Float32Array;
+          const sizes = smoke.geometry.attributes.size.array as Float32Array;
+          const velocities = smoke.userData.velocities;
+          const initialSizes = smoke.userData.initialSizes;
+          const age = 1 - (smoke.userData.lifetime / smoke.userData.maxLifetime);
+          
+          for (let j = 0; j < positions.length / 3; j++) {
+            const idx = j * 3;
+            
+            const turbulenceX = Math.sin(time * 2 + smoke.userData.turbulence + j * 0.5) * 0.3;
+            const turbulenceZ = Math.cos(time * 2 + smoke.userData.turbulence + j * 0.7) * 0.3;
+            
+            const velocityDecay = Math.pow(1 - age, 2);
+            
+            positions[idx] += (velocities[idx] + turbulenceX) * delta * velocityDecay;
+            positions[idx + 1] += velocities[idx + 1] * delta * (0.5 + velocityDecay * 0.5);
+            positions[idx + 2] += (velocities[idx + 2] + turbulenceZ) * delta * velocityDecay;
+            
+            sizes[j] = initialSizes[j] * (1 + age * 2.5);
+          }
+          
           smoke.geometry.attributes.position.needsUpdate = true;
-          (smoke.material as THREE.PointsMaterial).opacity = smoke.userData.lifetime * 0.6;
+          smoke.geometry.attributes.size.needsUpdate = true;
+          
+          const fadeOut = Math.pow(smoke.userData.lifetime / smoke.userData.maxLifetime, 1.5);
+          (smoke.material as THREE.PointsMaterial).opacity = fadeOut * 0.5;
         }
       }
     };
@@ -255,6 +344,22 @@ export default function Preloader({ onComplete }: PreloaderProps) {
       car.position.z = z;
       car.rotation.y = -carAngle - Math.PI / 2;
 
+      const distanceTraveled = carAngle * CIRCLE_RADIUS;
+      const wheelRadius = 0.3;
+      wheelRotation = distanceTraveled / wheelRadius;
+      
+      carWheels.forEach(wheel => {
+        wheel.rotation.x = wheelRotation;
+      });
+
+      if (carSpotlight && carPointLight) {
+        carSpotlight.position.set(x, 5, z);
+        carSpotlight.target.position.set(x, 0, z);
+        carSpotlight.target.updateMatrixWorld();
+        
+        carPointLight.position.set(x, 1, z);
+      }
+
       if (Math.random() > 0.7) {
         const smokeOffset = new THREE.Vector3(
           Math.cos(carAngle + Math.PI) * 0.8,
@@ -316,9 +421,11 @@ export default function Preloader({ onComplete }: PreloaderProps) {
     animate();
 
     window.addEventListener('resize', handleResize);
+    window.addEventListener('keypress', handleKeyPress);
 
     return () => {
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('keypress', handleKeyPress);
       cancelAnimationFrame(animationFrameId);
       
       timeoutIds.forEach(id => window.clearTimeout(id));
