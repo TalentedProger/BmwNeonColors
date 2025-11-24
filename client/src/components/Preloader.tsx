@@ -26,20 +26,20 @@ interface QualitySettings {
 
 const QUALITY_PRESETS: Record<QualityLevel, QualitySettings> = {
   [QualityLevel.HIGH]: {
-    particlesPerSmoke: 30,
-    smokeEmissionChance: 0.4,
+    particlesPerSmoke: 50,
+    smokeEmissionChance: 0.6,
     pixelRatio: 2,
     shadowsEnabled: true
   },
   [QualityLevel.MEDIUM]: {
-    particlesPerSmoke: 20,
-    smokeEmissionChance: 0.25,
+    particlesPerSmoke: 35,
+    smokeEmissionChance: 0.4,
     pixelRatio: 1.5,
     shadowsEnabled: false
   },
   [QualityLevel.LOW]: {
-    particlesPerSmoke: 10,
-    smokeEmissionChance: 0.15,
+    particlesPerSmoke: 20,
+    smokeEmissionChance: 0.25,
     pixelRatio: 1,
     shadowsEnabled: false
   }
@@ -53,9 +53,32 @@ export default function Preloader({ onComplete }: PreloaderProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const logoRef = useRef<HTMLDivElement>(null);
   const [isComplete, setIsComplete] = useState(false);
+  const [audioReady, setAudioReady] = useState(false);
+  const driftSoundRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
+
+    driftSoundRef.current = new Audio('/sounds/hit.mp3');
+    driftSoundRef.current.loop = true;
+    driftSoundRef.current.volume = 0.3;
+    
+    let audioStarted = false;
+    
+    const enableAudio = () => {
+      if (driftSoundRef.current && !audioStarted) {
+        driftSoundRef.current.play().catch(e => console.log('Audio blocked:', e));
+        audioStarted = true;
+        setAudioReady(true);
+        document.removeEventListener('click', enableAudio);
+        document.removeEventListener('keydown', enableAudio);
+        document.removeEventListener('touchstart', enableAudio);
+      }
+    };
+    
+    document.addEventListener('click', enableAudio);
+    document.addEventListener('keydown', enableAudio);
+    document.addEventListener('touchstart', enableAudio);
 
     let animationFrameId: number;
     let scene: THREE.Scene;
@@ -68,10 +91,11 @@ export default function Preloader({ onComplete }: PreloaderProps) {
     let carSpotlight: THREE.SpotLight | null = null;
     let carPointLight: THREE.PointLight | null = null;
     const timeoutIds: number[] = [];
+    let soundStarted = false;
     
-    const CIRCLE_RADIUS = 5;
+    const CIRCLE_RADIUS = 4;
     const NUM_STROKES = 36;
-    const ROTATION_SPEED = 0.4;
+    const ROTATION_SPEED = -0.8;
     let carAngle = 0;
     let wheelRotation = 0;
     let progress = 0;
@@ -85,8 +109,8 @@ export default function Preloader({ onComplete }: PreloaderProps) {
     let currentFPS = 60;
     
     const cameraViews = [
-      { position: [0, 8, 12], lookAt: [0, 0, 0], name: 'Default' },
-      { position: [0, 15, 0], lookAt: [0, 0, 0], name: 'Top-Down' },
+      { position: [0, 12, 0.01], lookAt: [0, 0, 0], name: 'Top-Down' },
+      { position: [0, 8, 12], lookAt: [0, 0, 0], name: 'Angled' },
       { position: [8, 3, 8], lookAt: [0, 0, 0], name: 'Side Angle' },
       { position: [0, 2, 10], lookAt: [0, 0, 0], name: 'Close-Up' }
     ];
@@ -101,7 +125,7 @@ export default function Preloader({ onComplete }: PreloaderProps) {
         0.1,
         1000
       );
-      camera.position.set(0, 8, 12);
+      camera.position.set(0, 12, 0.01);
       camera.lookAt(0, 0, 0);
 
       renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -202,48 +226,88 @@ export default function Preloader({ onComplete }: PreloaderProps) {
       );
     };
 
-    const createSmokeParticle = (position: THREE.Vector3) => {
+    const createSmokeParticle = (position: THREE.Vector3, carVelocity: THREE.Vector3) => {
       const particleCount = qualitySettings.particlesPerSmoke;
       const geometry = new THREE.BufferGeometry();
       const positions = new Float32Array(particleCount * 3);
       const sizes = new Float32Array(particleCount);
       const velocities = new Float32Array(particleCount * 3);
+      const alphas = new Float32Array(particleCount);
+      const colors = new Float32Array(particleCount * 3);
 
       for (let i = 0; i < particleCount; i++) {
-        const spread = 0.3;
-        positions[i * 3] = position.x + (Math.random() - 0.5) * spread;
-        positions[i * 3 + 1] = position.y + Math.random() * 0.2;
-        positions[i * 3 + 2] = position.z + (Math.random() - 0.5) * spread;
+        const angle = (Math.random() - 0.5) * Math.PI * 0.5;
+        const radius = Math.random() * 0.4;
         
-        sizes[i] = Math.random() * 0.2 + 0.1;
+        positions[i * 3] = position.x + Math.cos(angle) * radius;
+        positions[i * 3 + 1] = position.y + Math.random() * 0.15;
+        positions[i * 3 + 2] = position.z + Math.sin(angle) * radius;
         
-        velocities[i * 3] = (Math.random() - 0.5) * 0.6;
-        velocities[i * 3 + 1] = Math.random() * 0.8 + 0.3;
-        velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.6;
+        sizes[i] = Math.random() * 0.3 + 0.2;
+        
+        const spreadX = (Math.random() - 0.5) * 1.2;
+        const spreadZ = (Math.random() - 0.5) * 1.2;
+        const lateralDrift = -carVelocity.x * 0.3;
+        const lateralDriftZ = -carVelocity.z * 0.3;
+        
+        velocities[i * 3] = lateralDrift + spreadX;
+        velocities[i * 3 + 1] = Math.random() * 1.5 + 0.8;
+        velocities[i * 3 + 2] = lateralDriftZ + spreadZ;
+        
+        alphas[i] = 1.0;
+        
+        const grayValue = 0.8 + Math.random() * 0.2;
+        colors[i * 3] = grayValue;
+        colors[i * 3 + 1] = grayValue;
+        colors[i * 3 + 2] = grayValue;
       }
 
       geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+      geometry.setAttribute('alpha', new THREE.BufferAttribute(alphas, 1));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
       const material = new THREE.PointsMaterial({
-        color: 0xcccccc,
-        size: 0.4,
+        size: 1.2,
         transparent: true,
-        opacity: 0.5,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.7,
+        blending: THREE.NormalBlending,
         depthWrite: false,
-        sizeAttenuation: true
+        sizeAttenuation: true,
+        vertexColors: true,
+        map: createSmokeTexture()
       });
 
       const smoke = new THREE.Points(geometry, material);
-      smoke.userData.lifetime = 1.5;
-      smoke.userData.maxLifetime = 1.5;
+      smoke.userData.lifetime = 2.5;
+      smoke.userData.maxLifetime = 2.5;
       smoke.userData.velocities = velocities;
       smoke.userData.initialSizes = new Float32Array(sizes);
       smoke.userData.turbulence = Math.random() * Math.PI * 2;
+      smoke.userData.rotationSpeed = (Math.random() - 0.5) * 0.5;
       
       scene.add(smoke);
       smokeParticles.push(smoke);
+    };
+
+    const createSmokeTexture = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d')!;
+      
+      const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+      gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      gradient.addColorStop(0.3, 'rgba(255, 255, 255, 0.7)');
+      gradient.addColorStop(0.6, 'rgba(200, 200, 200, 0.3)');
+      gradient.addColorStop(1, 'rgba(150, 150, 150, 0)');
+      
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 128, 128);
+      
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.needsUpdate = true;
+      return texture;
     };
 
     const updateSmoke = (delta: number) => {
@@ -267,38 +331,59 @@ export default function Preloader({ onComplete }: PreloaderProps) {
           
           const positions = smoke.geometry.attributes.position.array as Float32Array;
           const sizes = smoke.geometry.attributes.size.array as Float32Array;
+          const alphas = smoke.geometry.attributes.alpha?.array as Float32Array;
           const velocities = smoke.userData.velocities;
           const initialSizes = smoke.userData.initialSizes;
           const age = 1 - (smoke.userData.lifetime / smoke.userData.maxLifetime);
           
+          smoke.rotation.y += smoke.userData.rotationSpeed * delta;
+          
           for (let j = 0; j < positions.length / 3; j++) {
             const idx = j * 3;
             
-            const turbulenceX = Math.sin(time * 2 + smoke.userData.turbulence + j * 0.5) * 0.3;
-            const turbulenceZ = Math.cos(time * 2 + smoke.userData.turbulence + j * 0.7) * 0.3;
+            const turbulenceX = Math.sin(time * 1.5 + smoke.userData.turbulence + j * 0.3) * 0.5;
+            const turbulenceZ = Math.cos(time * 1.5 + smoke.userData.turbulence + j * 0.4) * 0.5;
+            const turbulenceY = Math.sin(time * 0.8 + j * 0.2) * 0.2;
             
-            const velocityDecay = Math.pow(1 - age, 2);
+            const velocityDecay = Math.pow(1 - age, 1.5);
+            const drag = 0.95;
             
-            positions[idx] += (velocities[idx] + turbulenceX) * delta * velocityDecay;
-            positions[idx + 1] += velocities[idx + 1] * delta * (0.5 + velocityDecay * 0.5);
-            positions[idx + 2] += (velocities[idx + 2] + turbulenceZ) * delta * velocityDecay;
+            velocities[idx] *= drag;
+            velocities[idx + 1] *= drag;
+            velocities[idx + 2] *= drag;
             
-            sizes[j] = initialSizes[j] * (1 + age * 2.5);
+            positions[idx] += (velocities[idx] + turbulenceX) * delta;
+            positions[idx + 1] += (velocities[idx + 1] + turbulenceY) * delta;
+            positions[idx + 2] += (velocities[idx + 2] + turbulenceZ) * delta;
+            
+            const expansionFactor = 1 + age * 4;
+            sizes[j] = initialSizes[j] * expansionFactor;
+            
+            if (alphas) {
+              const fadeStart = 0.6;
+              if (age > fadeStart) {
+                alphas[j] = Math.pow(1 - (age - fadeStart) / (1 - fadeStart), 2);
+              }
+            }
           }
           
           smoke.geometry.attributes.position.needsUpdate = true;
           smoke.geometry.attributes.size.needsUpdate = true;
+          if (smoke.geometry.attributes.alpha) {
+            smoke.geometry.attributes.alpha.needsUpdate = true;
+          }
           
-          const fadeOut = Math.pow(smoke.userData.lifetime / smoke.userData.maxLifetime, 1.5);
-          (smoke.material as THREE.PointsMaterial).opacity = fadeOut * 0.5;
+          const fadeOut = Math.pow(smoke.userData.lifetime / smoke.userData.maxLifetime, 2);
+          (smoke.material as THREE.PointsMaterial).opacity = fadeOut * 0.7;
         }
       }
     };
 
     const createProgressRing = () => {
+      const strokeRadius = CIRCLE_RADIUS + 1.5;
       for (let i = 0; i < NUM_STROKES; i++) {
         const angle = (i / NUM_STROKES) * Math.PI * 2;
-        const strokeGeometry = new THREE.BoxGeometry(0.1, 0.5, 0.05);
+        const strokeGeometry = new THREE.BoxGeometry(0.12, 0.6, 0.05);
         const strokeMaterial = new THREE.MeshBasicMaterial({
           color: BMW_COLORS.blue,
           transparent: true,
@@ -306,11 +391,10 @@ export default function Preloader({ onComplete }: PreloaderProps) {
         });
         const stroke = new THREE.Mesh(strokeGeometry, strokeMaterial);
 
-        const radius = CIRCLE_RADIUS + 1.5;
-        stroke.position.x = Math.cos(angle) * radius;
-        stroke.position.z = Math.sin(angle) * radius;
+        stroke.position.x = Math.cos(angle) * strokeRadius;
+        stroke.position.z = Math.sin(angle) * strokeRadius;
         stroke.position.y = 0;
-        stroke.rotation.y = -angle;
+        stroke.rotation.y = -angle + Math.PI / 2;
 
         scene.add(stroke);
         progressStrokes.push(stroke);
@@ -374,17 +458,33 @@ export default function Preloader({ onComplete }: PreloaderProps) {
     const animateCar = (delta: number) => {
       if (!car || loadingComplete) return;
 
+      if (!soundStarted && driftSoundRef.current && driftSoundRef.current.paused) {
+        const playPromise = driftSoundRef.current.play();
+        if (playPromise !== undefined) {
+          playPromise.then(() => {
+            soundStarted = true;
+          }).catch(e => {
+            console.log('Waiting for user interaction to play audio');
+          });
+        }
+      }
+
+      const prevAngle = carAngle;
       carAngle += delta * ROTATION_SPEED;
-      progress = ((carAngle % (Math.PI * 2)) / (Math.PI * 2)) * 100;
+      progress = ((Math.abs(carAngle) % (Math.PI * 2)) / (Math.PI * 2)) * 100;
 
       const x = Math.cos(carAngle) * CIRCLE_RADIUS;
       const z = Math.sin(carAngle) * CIRCLE_RADIUS;
       
+      const prevX = Math.cos(prevAngle) * CIRCLE_RADIUS;
+      const prevZ = Math.sin(prevAngle) * CIRCLE_RADIUS;
+      const carVelocity = new THREE.Vector3(x - prevX, 0, z - prevZ);
+      
       car.position.x = x;
       car.position.z = z;
-      car.rotation.y = -carAngle - Math.PI / 2;
+      car.rotation.y = Math.atan2(carVelocity.x, carVelocity.z);
 
-      const distanceTraveled = carAngle * CIRCLE_RADIUS;
+      const distanceTraveled = Math.abs(carAngle) * CIRCLE_RADIUS;
       const wheelRadius = 0.3;
       wheelRotation = distanceTraveled / wheelRadius;
       
@@ -402,17 +502,22 @@ export default function Preloader({ onComplete }: PreloaderProps) {
 
       if (Math.random() < qualitySettings.smokeEmissionChance) {
         const smokeOffset = new THREE.Vector3(
-          Math.cos(carAngle + Math.PI) * 0.8,
+          Math.cos(carAngle + Math.PI) * 0.6,
           0,
-          Math.sin(carAngle + Math.PI) * 0.8
+          Math.sin(carAngle + Math.PI) * 0.6
         );
-        createSmokeParticle(new THREE.Vector3(x + smokeOffset.x, 0.2, z + smokeOffset.z));
+        createSmokeParticle(new THREE.Vector3(x + smokeOffset.x, 0.1, z + smokeOffset.z), carVelocity);
       }
 
       updateProgressRing();
 
-      if (carAngle > Math.PI * 2 && !loadingComplete) {
+      if (Math.abs(carAngle) > Math.PI * 2 && !loadingComplete) {
         loadingComplete = true;
+        
+        if (driftSoundRef.current) {
+          driftSoundRef.current.pause();
+          driftSoundRef.current.currentTime = 0;
+        }
         
         gsap.to(car.scale, {
           x: 0,
@@ -495,6 +600,15 @@ export default function Preloader({ onComplete }: PreloaderProps) {
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('keypress', handleKeyPress);
       cancelAnimationFrame(animationFrameId);
+      
+      document.removeEventListener('click', enableAudio);
+      document.removeEventListener('keydown', enableAudio);
+      document.removeEventListener('touchstart', enableAudio);
+      
+      if (driftSoundRef.current) {
+        driftSoundRef.current.pause();
+        driftSoundRef.current = null;
+      }
       
       timeoutIds.forEach(id => window.clearTimeout(id));
       
